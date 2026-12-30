@@ -99,6 +99,7 @@ function BigDisplaySpecialization.registerFunctions(placeableType)
     SpecializationUtil.registerFunction(placeableType, "updateDisplays", BigDisplaySpecialization.updateDisplays);
     SpecializationUtil.registerFunction(placeableType, "updateDisplayData", BigDisplaySpecialization.updateDisplayData);
     SpecializationUtil.registerFunction(placeableType, "reconnectToStorage", BigDisplaySpecialization.reconnectToStorage);
+    SpecializationUtil.registerFunction(placeableType, "disconnectFromStorage", BigDisplaySpecialization.disconnectFromStorage);
     SpecializationUtil.registerFunction(placeableType, "onStationDeleted", BigDisplaySpecialization.onStationDeleted);
     SpecializationUtil.registerFunction(placeableType, "triggerCallback", BigDisplaySpecialization.triggerCallback)
     SpecializationUtil.registerFunction(placeableType, "setSettings", BigDisplaySpecialization.setSettings)
@@ -375,38 +376,54 @@ function BigDisplaySpecialization:onPostFinalizePlacement(savegame)
     self:reconnectToStorage();
 end
 
+---Removes all listeners from the currently connected station and forgets it
+---@param isStationDeleted? boolean true while the station is being deleted:
+---its delete listeners are then left untouched, because removing one while the station iterates over them would skip the next display
+function BigDisplaySpecialization:disconnectFromStorage(isStationDeleted)
+
+    local spec = self.spec_bigDisplay;
+    if spec.loadingStationToUse == nil then
+        return;
+    end
+
+    local storages = spec.loadingStationToUse.sourceStorages or spec.loadingStationToUse.targetStorages;
+    if storages ~= nil then
+        for _, sourceStorage in pairs(storages) do
+            sourceStorage:removeFillLevelChangedListeners(spec.fillLevelChangedCallback);
+        end
+    end
+    if spec.loadingStationToUse.removeFillLevelChangedListeners ~= nil then
+        -- object storages hold the listener themselves
+        spec.loadingStationToUse:removeFillLevelChangedListeners(spec.fillLevelChangedCallback);
+    end
+    if spec.loadingStationToUse.owningPlaceable ~= nil and spec.loadingStationToUse.owningPlaceable.spec_husbandryFood ~= nil then
+        -- husbandry food is listened to directly on the placeable
+        table.removeElement(spec.loadingStationToUse.owningPlaceable.eventListeners.onHusbandryFillLevelChanged, spec)
+    end
+    if not isStationDeleted then
+        spec.loadingStationToUse:removeDeleteListener(self, "onStationDeleted")
+    end
+    spec.loadingStationToUse = nil;
+end
+
 ---Reconnect to the next storage in range
 ---@param savegame? table savegame data, nil when called outside loading
 function BigDisplaySpecialization:reconnectToStorage(savegame)
 
     local spec = self.spec_bigDisplay;
 
-    if spec.loadingStationToUse ~= nil then
-        local storages = spec.loadingStationToUse.sourceStorages or spec.loadingStationToUse.targetStorages;
-        if storages ~= nil then
-            for _, sourceStorage in pairs(storages) do
-                sourceStorage:removeFillLevelChangedListeners(spec.fillLevelChangedCallback);
-            end
-        end
-        if spec.loadingStationToUse.owningPlaceable ~= nil and spec.loadingStationToUse.owningPlaceable.spec_husbandryFood ~= nil then
-            -- some husbanries the stations are not usable, this is a fallback to the eventlisteners directly
-            table.removeElement(spec.loadingStationToUse.owningPlaceable.eventListeners.onHusbandryFillLevelChanged, spec)
-        end
-        spec.loadingStationToUse:removeDeleteListener(self, "onStationDeleted")
-        spec.loadingStationToUse = nil;
-    end
+    self:disconnectFromStorage();
 
     if not self.isClient then
         return;
     end
 
     -- find the storage closest to me
+    local x, y, z = getWorldTranslation(self.rootNode);
     local currentLoadingStation = nil;
     local currentDistance = math.huge;
     local usedProduction = nil;
     for _, storage in pairs(g_currentMission.storageSystem:getStorages()) do
-        local x, y, z = getWorldTranslation(self.rootNode);
-
         -- loadingStations benutzen, und nur wenn es keine gibt, auf die unloadingStations ausweichen
         local stations = storage.loadingStations;
         if next(stations) == nil then
@@ -433,7 +450,6 @@ function BigDisplaySpecialization:reconnectToStorage(savegame)
             loadingStation = productionPoint.unloadingStation;
         end
         if loadingStation ~= nil then
-            local x, y, z = getWorldTranslation(self.rootNode);
             local distance = BigDisplaySpecialization:getDistance(loadingStation, x, y, z);
             if distance < currentDistance then
                 currentDistance = distance;
@@ -453,7 +469,6 @@ function BigDisplaySpecialization:reconnectToStorage(savegame)
         end
 
         if loadingStation ~= nil then
-            local x, y, z = getWorldTranslation(self.rootNode);
             local distance = BigDisplaySpecialization:getDistance(loadingStation, x, y, z);
             if distance < currentDistance then
                 currentDistance = distance;
@@ -465,7 +480,6 @@ function BigDisplaySpecialization:reconnectToStorage(savegame)
     -- scan placables for object storages
     for _, placable in ipairs(g_currentMission.placeableSystem.placeables) do
         if placable.spec_objectStorage ~= nil then
-            local x, y, z = getWorldTranslation(self.rootNode);
             local distance = BigDisplaySpecialization:getDistance(placable, x, y, z);
             if distance < currentDistance then
                 currentDistance = distance;
@@ -555,18 +569,22 @@ function BigDisplaySpecialization:reconnectToStorage(savegame)
 
     -- Auswahl welches storage connected wird
 --     BigDisplaySpecialization.DebugTable("spec.loadingStationToUse.owningPlaceable", spec.loadingStationToUse.owningPlaceable)
+    -- the food of husbandries is not part of any storage, so it needs its own listener in addition to the storage listeners
+    local owningPlaceable = spec.loadingStationToUse.owningPlaceable;
+    local hasHusbandryFood = owningPlaceable ~= nil and owningPlaceable.spec_husbandryFood ~= nil;
+    if hasHusbandryFood then
+        table.addElement(owningPlaceable.eventListeners.onHusbandryFillLevelChanged, spec)
+        BigDisplaySpecialization.devInfo("onHusbandryFillLevelChanged used for %s", spec.loadingStationToUse:getName());
+    end
+
     local storages = spec.loadingStationToUse.sourceStorages or spec.loadingStationToUse.targetStorages;
     if storages ~= nil and next(storages) then
         for _, sourceStorage in pairs(storages) do
             sourceStorage:addFillLevelChangedListeners(spec.fillLevelChangedCallback);
         end
-    elseif spec.loadingStationToUse.owningPlaceable ~= nil and spec.loadingStationToUse.owningPlaceable.spec_husbandryFood ~= nil then
-        -- some husbanries the stations are not usable, this is a fallback to the eventlisteners directly
-        table.addElement(spec.loadingStationToUse.owningPlaceable.eventListeners.onHusbandryFillLevelChanged, spec)
-        BigDisplaySpecialization.devInfo("onHusbandryFillLevelChanged used for %s", spec.loadingStationToUse:getName());
     elseif spec.loadingStationToUse.addFillLevelChangedListeners ~= nil then
         spec.loadingStationToUse:addFillLevelChangedListeners(spec.fillLevelChangedCallback);
-    else
+    elseif not hasHusbandryFood then
         BigDisplaySpecialization.info("no storage to add listener found");
     end
 
@@ -584,6 +602,9 @@ function BigDisplaySpecialization:onStationDeleted(station)
         return;
     end
 
+    self:disconnectFromStorage(true);
+    -- the owning building may still be registered at this point, so the search has to skip this station
+    station.isDeletedForBigDisplay = true;
     self:reconnectToStorage();
 end
 
@@ -592,6 +613,8 @@ function BigDisplaySpecialization:onDelete()
     table.removeElement(BigDisplaySpecialization.displays, self);
 
     local spec = self.spec_bigDisplay
+
+    self:disconnectFromStorage();
 
     g_currentMission.activatableObjectsSystem:removeActivatable(spec.activatable)
     spec.activatable = nil
@@ -608,7 +631,7 @@ end
 ---@param z number world z coordinate
 ---@return number distance distance to the target, or math.huge if the target has no valid position
 function BigDisplaySpecialization:getDistance(loadingStation, x, y, z)
-    if loadingStation ~= nil then
+    if loadingStation ~= nil and not loadingStation.isDeletedForBigDisplay then
         local tx, ty, tz = getWorldTranslation(loadingStation.rootNode)
 
         if tx == nil or ty == nil or tz == nil then

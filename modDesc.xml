@@ -1,7 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8" standalone="no"?>
-<modDesc descVersion="113">
+<modDesc descVersion="117">
     <author>Achimobil</author>
-    <version>1.3.0.1</version>
+    <version>1.3.0.2</version>
     <title>
         <de>Digitalanzeigen</de>
         <en>Digital Display</en>
@@ -31,6 +31,9 @@ Das Verändern oder erneutes Hochladen, ob ganz oder in Teilen, ist nicht gestat
 Fehler oder Verbesserungsvorschläge gerne auf Github: https://github.com/Achimobil/FS25_DigitalDisplay
 
 Changelog
+1.3.0.2
+- Fehler beim Löschen von Anzeigen und verbundenen Gebäuden behoben
+- Anzeigen an Tierställen aktualisieren sich jetzt auch beim Füttern
 1.3.0.1 - Anzeigen wählen jetzt auch dann das richtige Ziel, wenn ein Lager an mehrere Gebäude angeschlossen ist
 
 1.3.0.0
